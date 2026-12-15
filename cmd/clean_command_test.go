@@ -173,7 +173,7 @@ func TestCleanCommandWarnsForMissingVersionOnStderr(t *testing.T) {
 	if out != "" {
 		t.Fatalf("stdout = %q, want empty", out)
 	}
-	if !strings.Contains(errOut, "is not installed") {
+	if !strings.Contains(errOut, "설치되어 있지 않습니다") {
 		t.Fatalf("stderr = %q", errOut)
 	}
 }

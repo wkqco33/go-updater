@@ -5,8 +5,10 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -40,7 +42,7 @@ func TestExtractZip(t *testing.T) {
 	}
 
 	dest := filepath.Join(dir, "dest")
-	if err := extractZip(archivePath, dest); err != nil {
+	if err := extractZip(context.Background(), archivePath, dest); err != nil {
 		t.Fatalf("extractZip() error = %v", err)
 	}
 	got, err := os.ReadFile(filepath.Join(dest, "go/bin/go"))
@@ -59,7 +61,7 @@ func TestExtractTarGzRejectsPathTraversal(t *testing.T) {
 		t.Fatal(err)
 	}
 	dest := filepath.Join(dir, "dest")
-	if err := extractTarGz(archivePath, dest); err == nil {
+	if err := extractTarGz(context.Background(), archivePath, dest); err == nil {
 		t.Fatal("extractTarGz() error = nil for path traversal archive")
 	}
 	if _, err := os.Stat(filepath.Join(dir, "outside")); !os.IsNotExist(err) {
@@ -88,7 +90,7 @@ func TestExtractZipRejectsPathTraversal(t *testing.T) {
 	}
 
 	dest := filepath.Join(dir, "dest")
-	if err := extractZip(archivePath, dest); err == nil {
+	if err := extractZip(context.Background(), archivePath, dest); err == nil {
 		t.Fatal("extractZip() error = nil for path traversal archive")
 	}
 	if _, err := os.Stat(filepath.Join(dir, "outside")); !os.IsNotExist(err) {
@@ -301,7 +303,7 @@ func TestDownloadFileReportsStatusError(t *testing.T) {
 	defer server.Close()
 
 	dest := filepath.Join(t.TempDir(), "archive.tar.gz")
-	if _, err := DownloadFile(server.URL+"/go.tar.gz", dest, nil); err == nil {
+	if _, err := DownloadFile(context.Background(), server.URL+"/go.tar.gz", dest, nil); err == nil {
 		t.Fatal("DownloadFile() error = nil for a 500 response")
 	}
 }
@@ -317,14 +319,14 @@ func TestExtractArchiveReportsProgressToWriter(t *testing.T) {
 	}
 
 	var status bytes.Buffer
-	if err := ExtractArchive(archivePath, filepath.Join(dir, "dest"), &status); err != nil {
+	if err := ExtractArchive(context.Background(), archivePath, filepath.Join(dir, "dest"), &status); err != nil {
 		t.Fatalf("ExtractArchive() error = %v", err)
 	}
 	if !strings.Contains(status.String(), "Extracting") {
 		t.Fatalf("status = %q", status.String())
 	}
 
-	if err := ExtractArchive(archivePath, filepath.Join(dir, "dest2"), nil); err != nil {
+	if err := ExtractArchive(context.Background(), archivePath, filepath.Join(dir, "dest2"), nil); err != nil {
 		t.Fatalf("ExtractArchive() with nil status error = %v", err)
 	}
 }
@@ -360,5 +362,52 @@ func TestUpdateCurrentSymlink(t *testing.T) {
 	}
 	if got != otherDir {
 		t.Fatalf("updated symlink target = %q, want %q", got, otherDir)
+	}
+}
+
+func TestInstallGoAbortsOnCanceledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	target := t.TempDir()
+	err := InstallGo("http://127.0.0.1:1/never.tar.gz", "deadbeef", target, "go1.23.0", Options{Context: ctx})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("InstallGo() error = %v, want context.Canceled", err)
+	}
+	if entries, readErr := os.ReadDir(filepath.Join(target, "versions")); readErr == nil && len(entries) != 0 {
+		t.Fatalf("versions directory was modified after cancellation: %v", entries)
+	}
+}
+
+func TestDownloadFileRejectsCanceledContext(t *testing.T) {
+	requested := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requested = true
+	}))
+	defer server.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	dest := filepath.Join(t.TempDir(), "go.tar.gz")
+	_, err := DownloadFile(ctx, server.URL+"/go.tar.gz", dest, nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("DownloadFile() error = %v, want context.Canceled", err)
+	}
+	if requested {
+		t.Fatal("server received a request after cancellation")
+	}
+}
+
+func TestExtractArchiveAbortsOnCanceledContext(t *testing.T) {
+	archivePath := filepath.Join(t.TempDir(), "go.tar.gz")
+	if err := os.WriteFile(archivePath, makeTarGz(t, map[string]string{"go/VERSION": "go1.23.0"}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := ExtractArchive(ctx, archivePath, filepath.Join(t.TempDir(), "dest"), nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("ExtractArchive() error = %v, want context.Canceled", err)
 	}
 }

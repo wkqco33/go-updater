@@ -4,6 +4,14 @@
 
 이 저장소는 Go 버전 관리자 CLI(`gu`) 프로젝트입니다. 파일 시스템, 네트워크, 외부 명령 실행처럼 부작용이 큰 기능이 있으므로 **테스트를 행동 명세로 먼저 작성하고 구현하는 TDD 방식**을 기본으로 합니다.
 
+## 글로벌 규칙과의 관계
+
+- 이 문서에 없는 사항은 글로벌 `AGENTS.md`와 상위 저장소(`ppm/AGENTS.md`) 규칙을 따릅니다. 충돌 시 이 문서가 우선합니다.
+- 이 저장소는 공개 저장소입니다. 사내 의존성, 내부 호스트명, 개인 경로를 코드·문서·테스트에 넣지 않습니다.
+- 시크릿은 플래그 값·로그·커밋에 남기지 않습니다. 비밀값이 필요한 기능은 파일/환경변수에서 읽고 `0600`으로 저장합니다.
+- 사용자에게 보이는 문구(도움말, 오류, 진행 메시지)는 한국어, 코드·식별자·주석·로그는 영어입니다.
+- 새 CLI 동작을 설계하거나 리뷰할 때는 `interface-standards` 스킬의 `references/cli.md`(clig.dev/POSIX/XDG) 체크리스트를 기준으로 삼고, 필요하면 `scripts/cli_check.py -- <bin>`을 실행합니다.
+
 ## 작업 순서
 
 1. 관련 모듈과 기존 테스트를 먼저 읽습니다.
@@ -24,10 +32,18 @@
 - 오류는 단순히 non-nil인지뿐 아니라 중요한 최종 상태, rollback, 오류 종류/메시지도 검증합니다.
 - archive 처리, 심볼릭 링크, 삭제 로직은 path traversal, symlink escape, 권한 오류를 우선적으로 검증합니다.
 - 테스트를 약화시키기 위해 구현에 맞춰 기대값을 바꾸지 말고, 사용자에게 보이는 계약을 먼저 결정합니다.
+- 도움말 문구, 종료 코드, 오류 문구도 사용자 계약이므로 회귀 테스트로 고정합니다.
 
 ## 실행 명령
 
 변경 후 최소한 다음을 실행합니다.
+
+```bash
+task verify        # gofmt 검사, go vet ./..., go test ./...
+task test-race     # go test -race ./...
+```
+
+`task`를 쓸 수 없으면 같은 명령을 직접 실행합니다.
 
 ```bash
 gofmt -w <changed-go-files>
@@ -36,7 +52,7 @@ go vet ./...
 go test -race ./...
 ```
 
-커버리지를 확인합니다.
+pi 환경에서는 `go_validation_bundle`을 우선 사용하고, `execute=false` 미리보기나 `--help`/dry-run 결과는 검증 근거로 쓰지 않습니다. 커버리지를 확인합니다.
 
 ```bash
 go test ./... -coverprofile=coverage.out
@@ -54,19 +70,31 @@ go tool cover -func=coverage.out
 - 시스템 경로 삭제는 allowlist와 안전성 검사를 우회하지 않습니다.
 - 새 기능을 추가할 때 package-level mutable state를 늘리지 않습니다.
 - 홈/루트 경로는 `os.UserHomeDir()`을 직접 부르지 말고 `internal/guenv`를 사용합니다.
+- 임시 디렉터리와 부분 산출물은 정상 종료·오류·인터럽트(SIGINT/SIGTERM) 모두에서 정리합니다.
 
 ## CLI 계약
 
 사용자에게 보이는 계약을 바꿀 때는 README와 CHANGELOG를 함께 갱신합니다.
 
 - **종료 코드**: `main.go`는 `cmd.ExitCode(err)`만 사용합니다. `0` 성공, `1` 실행
-  오류, `2` 사용법 오류(`internal/cli.UsageError`)입니다. 새 사용법 오류는
-  `cli.NewUsageError(err)`로 감싸야 합니다.
-- **스트림**: 결과는 stdout, 진행·상태·경고·오류·프롬프트는 stderr입니다. 라이브러리
+  오류, `2` 사용법 오류(`internal/cli.UsageError`), `130` 인터럽트(`context.Canceled`)입니다.
+  새 사용법 오류는 `cli.NewUsageError(err)`로 감싸야 합니다.
+- **스트림**: 결과는 stdout, 진행·상태·경고·오류·프롬프트·이슈 안내는 stderr입니다. 라이브러리
   패키지는 `fmt.Print*`로 프로세스 스트림에 직접 쓰지 않고 writer를 주입받습니다
   (`installer.Options` 참고).
-- **진행률/색상**: TTY가 아니거나 `--quiet`/`--no-color`/`NO_COLOR`이면 끕니다.
+- **진행률/색상**: TTY가 아니거나 `--quiet`/`--no-color`/`NO_COLOR`/`TERM=dumb`이면 끕니다.
   판별은 `internal/prompt`의 `IsTerminal`/`IsTerminalWriter`를 사용합니다.
+- **도움말**: `Long`에 예시와 문서/이슈 링크를 포함합니다. 사용 경로는 어댑터가 전체
+  경로(`gu install [version]`)로 렌더링합니다. 기본값이 0/false가 아닌 플래그는
+  `(기본값: ...)`을 표기하고, 문구는 한국어로 씁니다.
+- **하위 명령 컨테이너**: 하위 명령만 가진 명령(`gu env`, `gu private`)은 무인자일 때
+  도움말을 출력하고(종료 코드 0), 알 수 없는 하위 명령은 종료 코드 `2`로 실패합니다.
+- **오류 문구**: 무엇이/왜 실패했는지와 다음에 실행할 명령을 한국어로 안내합니다.
+  사용자 입력은 정규화하지 않고 그대로 보여줍니다. 스택 트레이스는 기본 출력에 넣지 않습니다.
+- **이슈 안내**: 실행 오류(종료 코드 1)에는 저장소 이슈 링크를 한 줄 안내하고
+  `--quiet`에서는 생략합니다.
+- **`--json`**: stdout에는 JSON만 출력하고 진행 메시지는 stderr로 보냅니다. 플래그를
+  추가하지 않은 명령의 JSON 형태는 바꾸지 않습니다.
 - **확인**: 파괴적 작업은 `confirm(cmd, question)`을 거칩니다. 비대화형에서 확인이
   불가능하면 `--yes`를 안내하는 사용법 오류(종료 코드 2)로 실패하고, 사용자가 명시적으로
   거부하면 안내 후 종료 코드 `0`으로 끝냅니다. `--dry-run`은 삭제/설치 없이 계획만
@@ -74,8 +102,6 @@ go tool cover -func=coverage.out
 - **플래그**: 새 전역 플래그는 `cmd/globals.go`의 `GlobalOptions`에만 추가하고
   `registerGlobalFlags`에 등록합니다. 기존 플래그·명령 제거는 최소 한 마이너 버전의
   deprecation 경고를 거친 뒤 메이저에서 수행합니다.
-- **도움말**: `Long`에 예시와 문서/이슈 링크를 포함합니다. 사용 경로는 어댑터가 전체
-  경로(`gu install [version]`)로 렌더링합니다.
 
 ## 코드 리뷰 체크리스트
 
@@ -87,15 +113,19 @@ go tool cover -func=coverage.out
 - [ ] 커버리지 감소와 테스트되지 않은 핵심 경로가 없는가?
 - [ ] 새 출력이 stdout/stderr 계약과 종료 코드 계약을 지키는가?
 - [ ] 파괴적 작업에 확인·`--yes`·`--dry-run` 경로 테스트가 있는가?
+- [ ] 도움말/오류 문구가 한국어이고 다음 명령을 안내하는가?
 - [ ] 문서(README/CHANGELOG/도움말)가 실제 동작과 일치하는가?
 
 ## 커밋
 
-커밋 메시지는 변경 목적을 드러내는 형식을 사용합니다.
+커밋 메시지는 영어 Conventional Commits 접두사와 한국어 요약을 사용합니다.
 
+- `feat: ...` 새 기능
+- `fix: ...` 버그 수정
 - `test: ...` 테스트 우선 시나리오 추가
 - `refactor: ...` 테스트 동작을 유지하는 구조 개선
-- `fix: ...` 버그 수정
+- `docs: ...` 문서 갱신
 - `ci: ...` CI/품질 게이트 변경
+- `chore: ...` 그 외 유지보수
 
 실제 테스트를 통과시키지 못한 변경은 완료로 보고하지 않습니다.

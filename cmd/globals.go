@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/wkqco33/go-updater/internal/cli"
 	"github.com/wkqco33/go-updater/internal/prompt"
@@ -49,12 +50,30 @@ func statusf(cmd *cli.Command, format string, args ...any) {
 	fmt.Fprintf(cmd.ErrOrStderr(), format, args...)
 }
 
+// terminalWriter reports whether w is an interactive terminal. It is a seam so
+// color decisions can be tested without a real TTY.
+var terminalWriter = prompt.IsTerminalWriter
+
+// dumbTerminal reports TERM=dumb, which requests plain text without animation.
+func dumbTerminal() bool {
+	return strings.EqualFold(strings.TrimSpace(os.Getenv("TERM")), "dumb")
+}
+
 // colorEnabled reports whether human-readable output may use ANSI color.
+// --no-color, NO_COLOR, TERM=dumb, or a non-terminal writer all disable it.
 func colorEnabled(w io.Writer) bool {
-	if globals.NoColor || os.Getenv("NO_COLOR") != "" {
+	if globals.NoColor || os.Getenv("NO_COLOR") != "" || dumbTerminal() {
 		return false
 	}
-	return prompt.IsTerminalWriter(w)
+	return terminalWriter(w)
+}
+
+// progressEnabled reports whether live download progress may be rendered.
+func progressEnabled(w io.Writer) bool {
+	if globals.Quiet || dumbTerminal() {
+		return false
+	}
+	return terminalWriter(w)
 }
 
 // confirm asks the user to approve a destructive action. A missing input

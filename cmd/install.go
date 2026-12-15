@@ -1,24 +1,25 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
+	"runtime"
 	"strings"
 
 	"github.com/wkqco33/go-updater/internal/cli"
 	"github.com/wkqco33/go-updater/internal/fetcher"
 	"github.com/wkqco33/go-updater/internal/guenv"
 	"github.com/wkqco33/go-updater/internal/installer"
-	"github.com/wkqco33/go-updater/internal/prompt"
 )
 
 var installDir string
 
 type installRunner struct {
-	fetchDownloadURL func(version string) (string, *fetcher.GoFile, error)
-	installGo        func(url, sha256, targetDir, version string, opts installer.Options) error
+	fetchDownloadURL func(ctx context.Context, version string) (string, *fetcher.GoFile, error)
+	installGo        func(ctx context.Context, url, sha256, targetDir, version string, opts installer.Options) error
 	resolveRoot      func() (string, error)
 	out              io.Writer
 	err              io.Writer
@@ -48,7 +49,11 @@ func (r installRunner) status(format string, args ...any) {
 	fmt.Fprintf(r.errWriter(), format, args...)
 }
 
-func (r installRunner) Run(args []string, explicitDir string) error {
+func (r installRunner) Run(ctx context.Context, args []string, explicitDir string) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("install canceled: %w", err)
+	}
+
 	var version string
 	if len(args) > 0 {
 		version = args[0]
@@ -57,7 +62,7 @@ func (r installRunner) Run(args []string, explicitDir string) error {
 		r.status("Fetching latest Go release information...\n")
 	}
 
-	url, fileInfo, err := r.fetchDownloadURL(version)
+	url, fileInfo, err := r.fetchDownloadURL(ctx, version)
 	if err != nil {
 		return err
 	}
@@ -78,21 +83,27 @@ func (r installRunner) Run(args []string, explicitDir string) error {
 		return nil
 	}
 
-	return r.installGo(url, fileInfo.Sha256, targetDir, fileInfo.Version, installer.Options{
+	return r.installGo(ctx, url, fileInfo.Sha256, targetDir, fileInfo.Version, installer.Options{
 		Out:      r.outWriter(),
 		Err:      r.errWriter(),
 		Quiet:    r.quiet,
 		Progress: r.progress,
+		Context:  ctx,
 	})
 }
 
 func newInstallRunner() installRunner {
 	return installRunner{
-		fetchDownloadURL: fetcher.GetDownloadURL,
-		installGo:        installer.InstallGo,
-		resolveRoot:      func() (string, error) { return guenv.Resolve(globals.Home) },
-		out:              os.Stdout,
-		err:              os.Stderr,
+		fetchDownloadURL: func(ctx context.Context, version string) (string, *fetcher.GoFile, error) {
+			return fetcher.NewClient(nil).GetDownloadURL(ctx, version, runtime.GOOS, runtime.GOARCH)
+		},
+		installGo: func(ctx context.Context, url, sha256, targetDir, version string, opts installer.Options) error {
+			opts.Context = ctx
+			return installer.InstallGo(url, sha256, targetDir, version, opts)
+		},
+		resolveRoot: func() (string, error) { return guenv.Resolve(globals.Home) },
+		out:         os.Stdout,
+		err:         os.Stderr,
 	}
 }
 
@@ -107,7 +118,7 @@ var installCmd = &cli.Command{
   gu install             최신 안정 버전 설치
   gu install 1.20        1.20.x 최신 패치 설치
   gu install 1.20.5      정확한 버전 설치
-  gu install -d /opt/go  설치 루트 지정 (gu --home과 동일)
+  gu install -d /opt/go  이번 설치에만 적용할 설치 루트 지정
   gu install --dry-run   설치하지 않고 버전/URL만 확인
 
 문서: ` + docsURL + `
@@ -119,12 +130,12 @@ var installCmd = &cli.Command{
 		runner.err = cmd.ErrOrStderr()
 		runner.quiet = globals.Quiet
 		runner.dryRun = globals.DryRun
-		runner.progress = prompt.IsTerminalWriter(cmd.ErrOrStderr())
-		return runner.Run(args, installDir)
+		runner.progress = progressEnabled(cmd.ErrOrStderr())
+		return runner.Run(cmd.Context(), args, installDir)
 	},
 }
 
 func init() {
-	installCmd.Flags().StringVarP(&installDir, "dir", "d", "", "Go가 설치될 최상위 디렉토리 (기본값: $GU_HOME 또는 ~/.go)")
+	installCmd.Flags().StringVarP(&installDir, "dir", "d", "", "Go가 설치될 최상위 디렉토리 (기본값: $GU_HOME 또는 ~/.go, --home과 같은 경로)")
 	rootCmd.AddCommand(installCmd)
 }

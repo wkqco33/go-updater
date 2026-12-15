@@ -116,3 +116,41 @@ func TestClientFindReleaseByVersionRejectsUnknownPartialVersion(t *testing.T) {
 		t.Fatal("FindReleaseByVersion(\"1.2\") matched go1.27.1; want not-found error")
 	}
 }
+
+func TestClientLatestStableVersionPicksNewestStableRelease(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[
+			{"version":"go1.25rc1","stable":false,"files":[]},
+			{"version":"go1.24.2","stable":true,"files":[]},
+			{"version":"go1.23.9","stable":true,"files":[]}
+		]`))
+	}))
+	defer server.Close()
+
+	client := NewClient(server.Client())
+	client.BaseURL = server.URL
+
+	got, err := client.LatestStableVersion(context.Background())
+	if err != nil {
+		t.Fatalf("LatestStableVersion() error = %v", err)
+	}
+	if got != "go1.24.2" {
+		t.Fatalf("LatestStableVersion() = %q, want go1.24.2", got)
+	}
+}
+
+func TestClientLatestStableVersionRejectsFeedWithoutStableRelease(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[{"version":"go1.25rc1","stable":false,"files":[]}]`))
+	}))
+	defer server.Close()
+
+	client := NewClient(server.Client())
+	client.BaseURL = server.URL
+
+	if _, err := client.LatestStableVersion(context.Background()); err == nil {
+		t.Fatal("LatestStableVersion() error = nil, want no-stable-release error")
+	}
+}

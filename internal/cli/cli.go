@@ -3,10 +3,13 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -37,12 +40,15 @@ func (c *Command) ensure() {
 	c.inner = &wcli.Command{Use: c.Use, Short: c.Short, Long: c.Long, Version: c.Version,
 		OutWriter: c.out, ErrWriter: c.errOut, SilenceErrors: true}
 	// Help renders with the full command path ("gu install [version]") while
-	// keeping wcli's default template. wcli derives UsageLine from Use alone.
+	// keeping wcli's default template. wcli derives UsageLine from Use alone, and
+	// its built-in labels are English, so the rendered text is localized.
 	c.inner.HelpFunc = func(wc *wcli.Command, w io.Writer) {
 		savedUse, savedHelp, savedOut := wc.Use, wc.HelpFunc, wc.OutWriter
-		wc.Use, wc.HelpFunc, wc.OutWriter = c.fullUse(), nil, w
+		var buf bytes.Buffer
+		wc.Use, wc.HelpFunc, wc.OutWriter = c.fullUse(), nil, &buf
 		wc.Help()
 		wc.Use, wc.HelpFunc, wc.OutWriter = savedUse, savedHelp, savedOut
+		_, _ = io.WriteString(w, localizeHelp(buf.String()))
 	}
 	c.inner.Run = func(ctx *wcli.Context) error {
 		c.context = ctx.Context
@@ -84,6 +90,7 @@ func (c *Command) ExecuteArgs(args []string) error {
 }
 func (c *Command) ExecuteContext(parent context.Context, args []string) error {
 	c.ensure()
+	c.syncWriters()
 	c.inner.ResetFlags()
 	return classify(c.inner.ExecuteContext(parent, args))
 }
@@ -131,25 +138,29 @@ func (c *Command) InOrStdin() io.Reader {
 	}
 	return os.Stdin
 }
-func (c *Command) SetOut(w io.Writer) {
-	c.out = w
-	if c.inner != nil {
-		c.inner.OutWriter = w
-	}
+func (c *Command) SetOut(w io.Writer) { c.out = w }
+func (c *Command) SetErr(w io.Writer) { c.errOut = w }
+func (c *Command) SetIn(r io.Reader)  { c.in = r }
+func (c *Command) Help() {
+	c.ensure()
+	c.syncWriters()
+	c.inner.Help()
 }
-func (c *Command) SetErr(w io.Writer) {
-	c.errOut = w
-	if c.inner != nil {
-		c.inner.ErrWriter = w
-	}
+
+// syncWriters pushes the adapter's writers into the shared wcli command right
+// before it runs. SetOut/SetErr deliberately do not do this eagerly: callers
+// hold shallow copies of a Command with their own writers, and mutating the
+// shared inner value from a copy would reroute the original command's help
+// and error output.
+func (c *Command) syncWriters() {
+	c.inner.OutWriter = c.OutOrStdout()
+	c.inner.ErrWriter = c.ErrOrStderr()
 }
-func (c *Command) SetIn(r io.Reader) { c.in = r }
-func (c *Command) Help()             { c.ensure(); c.inner.Help() }
 
 func MaximumNArgs(n int) func(*Command, []string) error {
 	return func(_ *Command, args []string) error {
 		if len(args) > n {
-			return &ArgumentError{"accepts at most " + strconv.Itoa(n) + " arg(s)"}
+			return &ArgumentError{fmt.Sprintf("인자를 최대 %d개까지 받습니다", n)}
 		}
 		return nil
 	}
@@ -157,7 +168,7 @@ func MaximumNArgs(n int) func(*Command, []string) error {
 func MinimumNArgs(n int) func(*Command, []string) error {
 	return func(_ *Command, args []string) error {
 		if len(args) < n {
-			return &ArgumentError{"requires at least " + strconv.Itoa(n) + " arg(s)"}
+			return &ArgumentError{fmt.Sprintf("인자가 최소 %d개 필요합니다", n)}
 		}
 		return nil
 	}
@@ -165,7 +176,7 @@ func MinimumNArgs(n int) func(*Command, []string) error {
 func ExactArgs(n int) func(*Command, []string) error {
 	return func(_ *Command, args []string) error {
 		if len(args) != n {
-			return &ArgumentError{"accepts " + strconv.Itoa(n) + " arg(s), received " + strconv.Itoa(len(args))}
+			return &ArgumentError{fmt.Sprintf("인자 %d개가 필요합니다 (받은 개수: %d)", n, len(args))}
 		}
 		return nil
 	}
@@ -175,7 +186,7 @@ func ExactArgs(n int) func(*Command, []string) error {
 // accepts subcommands reports an unknown command instead of silently running.
 func NoArgs(_ *Command, args []string) error {
 	if len(args) > 0 {
-		return &ArgumentError{"unknown command " + strconv.Quote(args[0])}
+		return &ArgumentError{"알 수 없는 명령입니다: " + strconv.Quote(args[0])}
 	}
 	return nil
 }
@@ -199,6 +210,33 @@ func (e *UsageError) Unwrap() error { return e.err }
 // the adapter can still classify it as a usage failure.
 const wcliUnknownCommand = "unknown command "
 
+// helpCommandHint matches wcli's trailing help line so it can be shown in
+// Korean while keeping the concrete command path.
+var helpCommandHint = regexp.MustCompile(`(?m)^Use "(.+)" for more information about a command\.$`)
+
+// helpLabels localizes wcli's fixed English help labels. Order matters: longer
+// labels such as "Global Flags:" must be replaced before the shorter "Flags:".
+var helpLabels = []struct{ from, to string }{
+	{"Global Flags:", "전역 플래그:"},
+	{"Available Commands:", "명령어:"},
+	{"Usage:", "사용법:"},
+	{"Flag Constraints:", "플래그 제약:"},
+	{"Flags:", "플래그:"},
+	{"Aliases:", "별칭:"},
+	{"Version:", "버전:"},
+	{"print help", "도움말 출력"},
+	{"print version", "버전 출력"},
+}
+
+// localizeHelp renders wcli's help in Korean without duplicating its template.
+func localizeHelp(rendered string) string {
+	out := helpCommandHint.ReplaceAllString(rendered, `각 명령어의 자세한 사용법은 "$1"로 확인하세요.`)
+	for _, label := range helpLabels {
+		out = strings.ReplaceAll(out, label.from, label.to)
+	}
+	return out
+}
+
 func classify(err error) error {
 	if err == nil {
 		return nil
@@ -206,8 +244,17 @@ func classify(err error) error {
 	var argumentError *ArgumentError
 	var flagError *wcli.FlagError
 	var validationError *wcli.ValidationError
-	if errors.As(err, &argumentError) || errors.As(err, &flagError) || errors.As(err, &validationError) {
+	if errors.As(err, &argumentError) {
 		return NewUsageError(err)
+	}
+	if errors.As(err, &flagError) {
+		if strings.Contains(flagError.Err.Error(), "unknown flag") {
+			return NewUsageError(fmt.Errorf("알 수 없는 플래그입니다: --%s", flagError.FlagName))
+		}
+		return NewUsageError(fmt.Errorf("플래그 --%s 처리에 실패했습니다: %v", flagError.FlagName, flagError.Err))
+	}
+	if errors.As(err, &validationError) {
+		return NewUsageError(fmt.Errorf("플래그 --%s 검증에 실패했습니다: %v", validationError.FlagName, validationError.Err))
 	}
 	if strings.HasPrefix(err.Error(), wcliUnknownCommand) {
 		return NewUsageError(err)

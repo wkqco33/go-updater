@@ -62,7 +62,7 @@ func TestRootCommandPrintsHelpWithoutArguments(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ExecuteArgs() error = %v", err)
 	}
-	if !strings.Contains(out, "Usage:") || !strings.Contains(out, "install") {
+	if !strings.Contains(out, "사용법:") || !strings.Contains(out, "install") {
 		t.Fatalf("output = %q", out)
 	}
 }

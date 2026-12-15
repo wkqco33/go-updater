@@ -55,11 +55,13 @@ func (s Store) Active() (string, error) {
 }
 
 func (s Store) Resolve(requested string) (string, error) {
+	// Keep the user's own spelling so errors never echo a value they did not type.
+	input := requested
 	if !strings.HasPrefix(requested, "go") {
 		requested = "go" + requested
 	}
 	if !validVersionName(requested) {
-		return "", fmt.Errorf("invalid Go version: %s", requested)
+		return "", fmt.Errorf("잘못된 Go 버전 형식입니다: %q", input)
 	}
 	if _, err := os.Stat(filepath.Join(s.versionsDir(), requested)); err == nil {
 		return requested, nil
@@ -68,7 +70,7 @@ func (s Store) Resolve(requested string) (string, error) {
 	// as "1.20" expands to the highest installed patch release, and only when
 	// the next character is a version separator (never "go1.2" matching 1.20).
 	if strings.Count(requested, ".") >= 2 {
-		return "", fmt.Errorf("version %q is not installed", requested)
+		return "", notInstalledError(input)
 	}
 	list, err := s.List()
 	if err != nil {
@@ -79,7 +81,13 @@ func (s Store) Resolve(requested string) (string, error) {
 			return version.Name, nil
 		}
 	}
-	return "", fmt.Errorf("version %q is not installed", requested)
+	return "", notInstalledError(input)
+}
+
+// notInstalledError tells the user what is missing and which command lists the
+// versions that are actually installed.
+func notInstalledError(input string) error {
+	return fmt.Errorf("버전 %s이(가) 설치되어 있지 않습니다. 'gu list'로 설치된 버전을 확인하세요", input)
 }
 
 func (s Store) RemoveAll() error {
@@ -94,14 +102,14 @@ func (s Store) RemoveAll() error {
 
 func (s Store) Remove(name string) error {
 	if !validVersionName(name) {
-		return fmt.Errorf("invalid Go version: %s", name)
+		return fmt.Errorf("잘못된 Go 버전 형식입니다: %q", name)
 	}
 	active, err := s.Active()
 	if err != nil {
 		return err
 	}
 	if active == name {
-		return fmt.Errorf("version %q is currently active", name)
+		return fmt.Errorf("%s 버전은 현재 사용 중입니다. 'gu use <다른 버전>'으로 전환한 뒤 다시 시도하세요", name)
 	}
 	return os.RemoveAll(filepath.Join(s.versionsDir(), name))
 }

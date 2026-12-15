@@ -49,6 +49,7 @@ type flagSnapshot struct {
 	cleanSystem               bool
 	installDir                string
 	listJSON                  bool
+	listCheckLatest           bool
 	versionJSON               bool
 	privateCleanAll           bool
 	privateCleanStaleDay      int
@@ -77,6 +78,7 @@ func snapshotFlags() flagSnapshot {
 		cleanSystem:               cleanSystem,
 		installDir:                installDir,
 		listJSON:                  listJSON,
+		listCheckLatest:           listCheckLatest,
 		versionJSON:               versionJSON,
 		privateCleanAll:           privateCleanAll,
 		privateCleanStaleDay:      privateCleanStaleDay,
@@ -105,6 +107,7 @@ func (s flagSnapshot) restore() {
 	cleanSystem = s.cleanSystem
 	installDir = s.installDir
 	listJSON = s.listJSON
+	listCheckLatest = s.listCheckLatest
 	versionJSON = s.versionJSON
 	privateCleanAll = s.privateCleanAll
 	privateCleanStaleDay = s.privateCleanStaleDay

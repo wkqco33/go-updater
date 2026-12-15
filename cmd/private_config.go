@@ -16,7 +16,24 @@ var (
 	cacheDirFlag    string
 )
 
-var privateConfigCmd = &cli.Command{Use: "config", Short: "프라이빗 모듈 캐시 설정을 관리합니다."}
+var privateConfigCmd = &cli.Command{
+	Use:   "config",
+	Short: "프라이빗 모듈 캐시 설정을 관리합니다.",
+	Long: `프라이빗 모듈 캐시 설정 파일을 생성·수정·확인합니다.
+
+예시:
+  gu private config init
+  gu private config set --private github.com/acme/*
+  gu private config show
+
+문서: ` + docsURL + `
+이슈: ` + issuesURL,
+	Args: cli.NoArgs,
+	RunE: func(cmd *cli.Command, args []string) error {
+		cmd.Help()
+		return nil
+	},
+}
 
 var privateConfigInitCmd = &cli.Command{
 	Use: "init", Short: "기본 프라이빗 캐시 설정 파일을 생성합니다.",

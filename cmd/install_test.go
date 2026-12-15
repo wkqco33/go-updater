@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -10,7 +11,7 @@ import (
 	"github.com/wkqco33/go-updater/internal/installer"
 )
 
-func stubRelease(string) (string, *fetcher.GoFile, error) {
+func stubRelease(context.Context, string) (string, *fetcher.GoFile, error) {
 	return "https://example.com/go.tar.gz", &fetcher.GoFile{Version: "go1.21.5", Sha256: "abc"}, nil
 }
 
@@ -19,7 +20,7 @@ func TestInstallRunnerUsesProvidedDirectory(t *testing.T) {
 	var gotOptions installer.Options
 	runner := installRunner{
 		fetchDownloadURL: stubRelease,
-		installGo: func(url, sha, targetDir, version string, opts installer.Options) error {
+		installGo: func(ctx context.Context, url, sha, targetDir, version string, opts installer.Options) error {
 			gotTargetDir = targetDir
 			gotOptions = opts
 			return nil
@@ -29,7 +30,7 @@ func TestInstallRunnerUsesProvidedDirectory(t *testing.T) {
 		err:         &bytes.Buffer{},
 	}
 
-	if err := runner.Run([]string{"1.21.5"}, "/custom/dir"); err != nil {
+	if err := runner.Run(context.Background(), []string{"1.21.5"}, "/custom/dir"); err != nil {
 		t.Fatalf("Run() returned error: %v", err)
 	}
 	if gotTargetDir != "/custom/dir" {
@@ -44,7 +45,7 @@ func TestInstallRunnerUsesResolvedRootWhenDirectoryNotProvided(t *testing.T) {
 	var gotTargetDir string
 	runner := installRunner{
 		fetchDownloadURL: stubRelease,
-		installGo: func(url, sha, targetDir, version string, opts installer.Options) error {
+		installGo: func(ctx context.Context, url, sha, targetDir, version string, opts installer.Options) error {
 			gotTargetDir = targetDir
 			return nil
 		},
@@ -53,7 +54,7 @@ func TestInstallRunnerUsesResolvedRootWhenDirectoryNotProvided(t *testing.T) {
 		err:         &bytes.Buffer{},
 	}
 
-	if err := runner.Run(nil, ""); err != nil {
+	if err := runner.Run(context.Background(), nil, ""); err != nil {
 		t.Fatalf("Run() returned error: %v", err)
 	}
 	if gotTargetDir != "/from/root" {
@@ -64,10 +65,10 @@ func TestInstallRunnerUsesResolvedRootWhenDirectoryNotProvided(t *testing.T) {
 func TestInstallRunnerReturnsDownloadError(t *testing.T) {
 	installCalled := false
 	runner := installRunner{
-		fetchDownloadURL: func(version string) (string, *fetcher.GoFile, error) {
+		fetchDownloadURL: func(ctx context.Context, version string) (string, *fetcher.GoFile, error) {
 			return "", nil, errors.New("boom")
 		},
-		installGo: func(url, sha, targetDir, version string, opts installer.Options) error {
+		installGo: func(ctx context.Context, url, sha, targetDir, version string, opts installer.Options) error {
 			installCalled = true
 			return nil
 		},
@@ -76,7 +77,7 @@ func TestInstallRunnerReturnsDownloadError(t *testing.T) {
 		err:         &bytes.Buffer{},
 	}
 
-	if err := runner.Run(nil, ""); err == nil {
+	if err := runner.Run(context.Background(), nil, ""); err == nil {
 		t.Fatal("expected error but got nil")
 	}
 	if installCalled {
@@ -87,7 +88,7 @@ func TestInstallRunnerReturnsDownloadError(t *testing.T) {
 func TestInstallRunnerReturnsRootResolutionError(t *testing.T) {
 	runner := installRunner{
 		fetchDownloadURL: stubRelease,
-		installGo: func(url, sha, targetDir, version string, opts installer.Options) error {
+		installGo: func(ctx context.Context, url, sha, targetDir, version string, opts installer.Options) error {
 			t.Fatal("installGo should not run when the root cannot be resolved")
 			return nil
 		},
@@ -96,7 +97,7 @@ func TestInstallRunnerReturnsRootResolutionError(t *testing.T) {
 		err:         &bytes.Buffer{},
 	}
 
-	if err := runner.Run(nil, ""); err == nil {
+	if err := runner.Run(context.Background(), nil, ""); err == nil {
 		t.Fatal("expected root resolution error")
 	}
 }
@@ -105,7 +106,7 @@ func TestInstallRunnerDryRunSkipsInstall(t *testing.T) {
 	var out bytes.Buffer
 	runner := installRunner{
 		fetchDownloadURL: stubRelease,
-		installGo: func(url, sha, targetDir, version string, opts installer.Options) error {
+		installGo: func(ctx context.Context, url, sha, targetDir, version string, opts installer.Options) error {
 			t.Fatal("installGo should not run with --dry-run")
 			return nil
 		},
@@ -115,7 +116,7 @@ func TestInstallRunnerDryRunSkipsInstall(t *testing.T) {
 		dryRun:      true,
 	}
 
-	if err := runner.Run([]string{"1.21.5"}, ""); err != nil {
+	if err := runner.Run(context.Background(), []string{"1.21.5"}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), "dry-run") || !strings.Contains(out.String(), "go1.21.5") {
@@ -127,7 +128,7 @@ func TestInstallRunnerSeparatesStatusFromResults(t *testing.T) {
 	var out, errOut bytes.Buffer
 	runner := installRunner{
 		fetchDownloadURL: stubRelease,
-		installGo: func(url, sha, targetDir, version string, opts installer.Options) error {
+		installGo: func(ctx context.Context, url, sha, targetDir, version string, opts installer.Options) error {
 			_, _ = opts.Out.Write([]byte("result\n"))
 			_, _ = opts.Err.Write([]byte("progress\n"))
 			return nil
@@ -137,7 +138,7 @@ func TestInstallRunnerSeparatesStatusFromResults(t *testing.T) {
 		err:         &errOut,
 	}
 
-	if err := runner.Run(nil, ""); err != nil {
+	if err := runner.Run(context.Background(), nil, ""); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(out.String(), "Fetching") || strings.Contains(out.String(), "Found version") {
@@ -168,7 +169,7 @@ func TestInstallRunnerQuietSuppressesStatus(t *testing.T) {
 	var out, errOut bytes.Buffer
 	runner := installRunner{
 		fetchDownloadURL: stubRelease,
-		installGo: func(url, sha, targetDir, version string, opts installer.Options) error {
+		installGo: func(ctx context.Context, url, sha, targetDir, version string, opts installer.Options) error {
 			if !opts.Quiet {
 				t.Fatal("installer options should carry the quiet flag")
 			}
@@ -180,7 +181,7 @@ func TestInstallRunnerQuietSuppressesStatus(t *testing.T) {
 		quiet:       true,
 	}
 
-	if err := runner.Run(nil, ""); err != nil {
+	if err := runner.Run(context.Background(), nil, ""); err != nil {
 		t.Fatal(err)
 	}
 	if errOut.String() != "" {

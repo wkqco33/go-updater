@@ -114,12 +114,18 @@ CLI는 스크립트에서 안전하게 쓸 수 있도록 스트림과 종료 코
 - **stdout**: 결과 (버전 목록, JSON, `gu env init`/`gu private env` 코드, 설치 완료 요약)
 - **stderr**: 진행·상태·경고·오류 메시지와 확인 프롬프트
 - 다운로드 진행률은 stderr가 TTY이고 `--quiet`가 아닐 때만 표시합니다.
+- 도움말·오류 문구는 한국어이며, 오류는 다음에 실행할 명령을 함께 안내합니다.
+- 실행 오류(종료 코드 1)에는 저장소 이슈 링크를 한 줄 안내하며 `--quiet`에서는 생략합니다.
 
 | 종료 코드 | 의미 |
 | --- | --- |
 | `0` | 성공 (사용자가 확인 프롬프트에서 취소한 경우 포함) |
 | `1` | 실행 오류 (네트워크, 파일 시스템, 체크섬, 외부 명령 실패) |
 | `2` | 사용법 오류 (알 수 없는 명령/플래그, 인자 개수, 확인 불가) |
+| `130` | 인터럽트 (Ctrl-C 또는 SIGTERM으로 중단) |
+
+> Ctrl-C나 SIGTERM을 받으면 진행 중인 다운로드·압축 해제·모듈 동기화를 중단하고
+> 임시 디렉터리를 정리한 뒤 종료 코드 `130`으로 끝납니다.
 
 ### 환경 변수
 
@@ -129,6 +135,7 @@ CLI는 스크립트에서 안전하게 쓸 수 있도록 스트림과 종료 코
 | `XDG_CACHE_HOME` | 설정 시 프라이빗 모듈 캐시 기본 위치가 `$XDG_CACHE_HOME/go-updater/modcache`가 됩니다 |
 | `XDG_CONFIG_HOME` | 설정 시 `gu env`가 관리하는 환경 파일 위치가 `$XDG_CONFIG_HOME/gu/env.*`가 됩니다 |
 | `NO_COLOR` | 설정 시 색상 출력을 끕니다 |
+| `TERM` | `dumb`이면 색상 출력을 끄고 진행률을 표시하지 않습니다 |
 | `SHELL` | 설치 후 PATH 안내와 `gu env`의 기본 대상 셸을 결정합니다 |
 
 `--home`이 지정되면 `GU_HOME`보다 우선하며, `install -d`는 `install` 명령에 한해
@@ -164,7 +171,7 @@ gu install --dry-run 1.21.0
 
 | 플래그 | 단축 | 기본값 | 설명 |
 | --- | --- | --- | --- |
-| `--dir` | `-d` | `$GU_HOME` 또는 `~/.go` | Go가 설치될 최상위 디렉토리 |
+| `--dir` | `-d` | `$GU_HOME` 또는 `~/.go` | 이번 설치에만 적용할 설치 루트 (`--home`과 같은 경로) |
 
 ### 2. 설치된 목록 확인 (`list`)
 
@@ -173,11 +180,28 @@ gu install --dry-run 1.21.0
 ```bash
 gu list
 gu list --json
+gu list --check-latest
+gu list --json --check-latest
 ```
 
 `--json` 출력은 `{"root": "...", "current": "...", "versions": [{"name": "...",
 "active": true}]}` 형식입니다. TTY에서 활성 버전은 색상으로 강조되며, `--no-color`나
 `NO_COLOR`로 끌 수 있습니다.
+
+`--check-latest`는 `go.dev`의 최신 안정 버전을 조회해 설치된 버전과 비교합니다.
+네트워크를 사용하므로 기본값은 꺼져 있고, 지정한 경우에만 조회합니다.
+
+```text
+설치된 Go 버전 목록:
+  * go1.23.0 (활성화됨)
+    go1.22.5
+최신 안정 버전: go1.24.2 (설치 가능: gu install)
+```
+
+최신 버전이 이미 설치되어 있으면 `(설치됨)`으로 표시합니다. 같은 정보가
+`--json`에서는 `"latest"`(문자열)와 `"latest_installed"`(불리언) 필드로 추가되며,
+`--check-latest`를 쓰지 않으면 두 필드가 생략됩니다. 조회에 실패하면 목록을
+출력하지 않고 종료 코드 `1`로 실패합니다.
 
 ### 3. 버전 전환 (`use`)
 
@@ -540,7 +564,7 @@ export PATH=$PATH:~/.go/current/bin
 | 명령어 | 설명 |
 | --- | --- |
 | `gu install [version]` | Go를 설치하거나 특정 버전으로 업데이트 |
-| `gu list [--json]` | 설치된 Go 버전 목록 출력 |
+| `gu list [--json] [--check-latest]` | 설치된 Go 버전 목록 출력 (`--check-latest`: 최신 안정 버전과 비교) |
 | `gu use <version>` | 설치된 특정 버전의 Go로 전환 |
 | `gu clean [version]` | 설치된 Go 버전 삭제 (`--all`, `--unused`, `--system`) |
 | `gu version [--json]` | `gu`의 버전 정보 출력 |
@@ -554,3 +578,8 @@ export PATH=$PATH:~/.go/current/bin
 | `gu private sync <module[@version]> ...` | 프라이빗 모듈을 로컬 캐시에 동기화 |
 | `gu private env` | 캐시 재사용용 환경변수 출력 |
 | `gu private clean` | 프라이빗 모듈 캐시 정리 |
+
+하위 명령만 가진 `gu env`, `gu private`, `gu private config`는 인자 없이 실행하면
+도움말을 출력하고(종료 코드 `0`), 알 수 없는 하위 명령은 종료 코드 `2`로 실패합니다.
+`gu private config set` 등 플래그 기본값은 각 명령의 `--help`에 `(기본값: ...)`으로
+표시됩니다.

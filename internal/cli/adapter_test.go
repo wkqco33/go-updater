@@ -136,6 +136,30 @@ func TestNoArgsRejectsPositionalArguments(t *testing.T) {
 	}
 }
 
+func TestSetOutOnCommandCopyDoesNotRerouteHelp(t *testing.T) {
+	root := &Command{Use: "gu"}
+	child := &Command{Use: "list", Short: "list installed Go versions"}
+	root.AddCommand(child)
+
+	// Callers (and tests) hold shallow copies with their own writers. Setting a
+	// writer on the copy must not reroute the shared command's help output.
+	copied := *child
+	var copyOut bytes.Buffer
+	copied.SetOut(&copyOut)
+
+	var out bytes.Buffer
+	root.SetOut(&out)
+	if err := root.ExecuteArgs([]string{"list", "--help"}); err != nil {
+		t.Fatalf("ExecuteArgs() error = %v", err)
+	}
+	if copyOut.Len() != 0 {
+		t.Fatalf("help leaked into the copied command's writer: %q", copyOut.String())
+	}
+	if out.Len() == 0 {
+		t.Fatal("help output missing from the root writer")
+	}
+}
+
 func TestCommandExecuteContextUsesInjectedContext(t *testing.T) {
 	type key struct{}
 	command := &Command{Use: "gu", RunE: func(cmd *Command, args []string) error {

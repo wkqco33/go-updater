@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"archive/zip"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -40,6 +41,16 @@ type Options struct {
 	Quiet bool
 	// Progress renders download percentages (terminal output only).
 	Progress bool
+	// Context cancels the download and extraction. Nil means no cancellation,
+	// which keeps the library usable without a context in simple callers.
+	Context context.Context
+}
+
+func (o Options) ctx() context.Context {
+	if o.Context == nil {
+		return context.Background()
+	}
+	return o.Context
 }
 
 func (o Options) out() io.Writer {
@@ -86,12 +97,30 @@ func (p *progressWriter) Write(b []byte) (int, error) {
 	return n, nil
 }
 
+// ctxReader aborts a copy as soon as the context is canceled so an interrupted
+// download does not keep writing into the temp directory.
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
+}
+
 // DownloadFile downloads url into dest and returns the SHA256 of the stream as
 // it is written (no second pass over the file). progress receives percentage
-// updates when non-nil.
-func DownloadFile(url, dest string, progress io.Writer) (string, error) {
+// updates when non-nil. Canceling ctx aborts the transfer.
+func DownloadFile(ctx context.Context, url, dest string, progress io.Writer) (string, error) {
 	slog.Debug("starting file download", "url", url, "dest", dest)
-	resp, err := downloadClient.Get(url)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return "", fmt.Errorf("failed to create download request: %w", err)
+	}
+	resp, err := downloadClient.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("failed to download file: %w", err)
 	}
@@ -113,7 +142,7 @@ func DownloadFile(url, dest string, progress io.Writer) (string, error) {
 	}
 
 	h := sha256.New()
-	written, err := io.Copy(sink, io.TeeReader(resp.Body, h))
+	written, err := io.Copy(sink, io.TeeReader(ctxReader{ctx: ctx, r: resp.Body}, h))
 	if progress != nil {
 		fmt.Fprintln(progress)
 	}
@@ -125,8 +154,8 @@ func DownloadFile(url, dest string, progress io.Writer) (string, error) {
 }
 
 // ExtractArchive extracts the downloaded archive, reporting progress to
-// status when it is non-nil.
-func ExtractArchive(archivePath, destDir string, status io.Writer) error {
+// status when it is non-nil. Canceling ctx stops between entries.
+func ExtractArchive(ctx context.Context, archivePath, destDir string, status io.Writer) error {
 	slog.Debug("extracting archive", "archive", archivePath, "dest", destDir, "os", runtime.GOOS)
 	if status != nil {
 		fmt.Fprintf(status, "Extracting %s to %s...\n", archivePath, destDir)
@@ -138,12 +167,12 @@ func ExtractArchive(archivePath, destDir string, status io.Writer) error {
 
 	if runtime.GOOS == "windows" {
 		slog.Debug("extracting zip with archive/zip")
-		if err := extractZip(archivePath, destDir); err != nil {
+		if err := extractZip(ctx, archivePath, destDir); err != nil {
 			return fmt.Errorf("failed to extract zip: %w", err)
 		}
 	} else {
 		slog.Debug("extracting tar.gz with archive/tar")
-		if err := extractTarGz(archivePath, destDir); err != nil {
+		if err := extractTarGz(ctx, archivePath, destDir); err != nil {
 			return fmt.Errorf("failed to extract tar.gz: %w", err)
 		}
 	}
@@ -164,7 +193,7 @@ func archivePathWithin(destDir, name string) (string, error) {
 // extractTarGz extracts a tar.gz archive without invoking an external tar
 // binary. It rejects traversal and non-regular entries so an archive cannot
 // create a symlink that escapes the destination directory.
-func extractTarGz(archivePath, destDir string) error {
+func extractTarGz(ctx context.Context, archivePath, destDir string) error {
 	file, err := os.Open(archivePath)
 	if err != nil {
 		return fmt.Errorf("failed to open archive: %w", err)
@@ -178,6 +207,9 @@ func extractTarGz(archivePath, destDir string) error {
 
 	tr := tar.NewReader(gz)
 	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		header, err := tr.Next()
 		if err == io.EOF {
 			return nil
@@ -202,7 +234,7 @@ func extractTarGz(archivePath, destDir string) error {
 			if err != nil {
 				return fmt.Errorf("failed to create file %s: %w", path, err)
 			}
-			_, copyErr := io.Copy(out, tr)
+			_, copyErr := io.Copy(out, ctxReader{ctx: ctx, r: tr})
 			closeErr := out.Close()
 			if copyErr != nil {
 				return fmt.Errorf("failed to write file %s: %w", path, copyErr)
@@ -218,7 +250,7 @@ func extractTarGz(archivePath, destDir string) error {
 
 // extractZip extracts a ZIP archive to the destination directory using Go's
 // standard archive/zip package, avoiding dependency on PowerShell.
-func extractZip(archivePath, destDir string) error {
+func extractZip(ctx context.Context, archivePath, destDir string) error {
 	r, err := zip.OpenReader(archivePath)
 	if err != nil {
 		return fmt.Errorf("failed to open zip archive: %w", err)
@@ -226,6 +258,9 @@ func extractZip(archivePath, destDir string) error {
 	defer r.Close()
 
 	for _, f := range r.File {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		fpath, err := archivePathWithin(destDir, f.Name)
 		if err != nil {
 			return err
@@ -253,7 +288,7 @@ func extractZip(archivePath, destDir string) error {
 			return fmt.Errorf("failed to create file %s: %w", fpath, err)
 		}
 
-		_, err = io.Copy(outFile, rc)
+		_, err = io.Copy(outFile, ctxReader{ctx: ctx, r: rc})
 		rc.Close()
 		outFile.Close()
 		if err != nil {
@@ -310,6 +345,10 @@ func UpdateCurrentSymlink(targetDir, goDir string) error {
 // is fully caller-controlled through opts so the CLI can keep stdout reserved
 // for results.
 func InstallGo(url, sha256Str string, targetDir string, version string, opts Options) error {
+	ctx := opts.ctx()
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("install canceled: %w", err)
+	}
 	tmpDir, err := os.MkdirTemp("", "go-updater-install-*")
 	if err != nil {
 		return fmt.Errorf("failed to create install temp directory: %w", err)
@@ -324,7 +363,7 @@ func InstallGo(url, sha256Str string, targetDir string, version string, opts Opt
 	if opts.Progress && !opts.Quiet {
 		progress = opts.err()
 	}
-	actualSha256, err := DownloadFile(url, archivePath, progress)
+	actualSha256, err := DownloadFile(ctx, url, archivePath, progress)
 	if err != nil {
 		return err
 	}
@@ -358,7 +397,7 @@ func InstallGo(url, sha256Str string, targetDir string, version string, opts Opt
 	if !opts.Quiet {
 		extractStatus = opts.err()
 	}
-	if err := ExtractArchive(archivePath, extractTmp, extractStatus); err != nil {
+	if err := ExtractArchive(ctx, archivePath, extractTmp, extractStatus); err != nil {
 		os.RemoveAll(extractTmp)
 		return err
 	}

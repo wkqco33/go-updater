@@ -116,7 +116,7 @@ func SaveConfig(path string, cfg Config) error {
 		return fmt.Errorf("failed to marshal private cache config: %w", err)
 	}
 
-	if err := os.WriteFile(path, b, 0644); err != nil {
+	if err := writeFileAtomic(path, b); err != nil {
 		return fmt.Errorf("failed to write private cache config: %w", err)
 	}
 	return nil

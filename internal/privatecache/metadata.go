@@ -46,7 +46,7 @@ func SaveMetadata(path string, metadata Metadata) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return fmt.Errorf("failed to create metadata directory: %w", err)
 	}
-	if err := os.WriteFile(path, b, 0644); err != nil {
+	if err := writeFileAtomic(path, b); err != nil {
 		return fmt.Errorf("failed to write metadata: %w", err)
 	}
 	return nil

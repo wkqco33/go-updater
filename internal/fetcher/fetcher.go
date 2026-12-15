@@ -93,6 +93,17 @@ func (c *Client) FindReleaseByVersion(ctx context.Context, version string) (*GoR
 	return nil, fmt.Errorf("release not found for version: %s", version)
 }
 
+// LatestStableVersion returns the newest stable release version (for example
+// "go1.24.2") from the stable releases feed. Pre-releases and other unstable
+// entries are skipped.
+func (c *Client) LatestStableVersion(ctx context.Context) (string, error) {
+	release, err := c.FindReleaseByVersion(ctx, "")
+	if err != nil {
+		return "", err
+	}
+	return release.Version, nil
+}
+
 // matchesReleaseVersion reports whether releaseVersion satisfies the requested
 // version. Exact requests accept any release the user named explicitly (for
 // example "1.21rc1"); a partial request like "1.20" only matches a stable
