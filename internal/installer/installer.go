@@ -156,6 +156,9 @@ func DownloadFile(ctx context.Context, url, dest string, progress io.Writer) (st
 // ExtractArchive extracts the downloaded archive, reporting progress to
 // status when it is non-nil. Canceling ctx stops between entries.
 func ExtractArchive(ctx context.Context, archivePath, destDir string, status io.Writer) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	slog.Debug("extracting archive", "archive", archivePath, "dest", destDir, "os", runtime.GOOS)
 	if status != nil {
 		fmt.Fprintf(status, "Extracting %s to %s...\n", archivePath, destDir)
