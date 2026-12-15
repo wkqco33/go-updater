@@ -55,8 +55,8 @@ var privateSyncCmd = &cli.Command{
 }
 
 func init() {
-	privateSyncCmd.Flags().IntVar(&privateSyncRetries, "retries", "", 3, "모듈 다운로드 재시도 횟수 (기본값: 3)")
+	privateSyncCmd.Flags().IntVar(&privateSyncRetries, "retries", "", 3, "모듈 다운로드 재시도 횟수")
 	privateSyncCmd.Flags().BoolVar(&privateSyncLatestIfMissed, "latest-if-missing", "", true, "버전 미지정 시 latest 사용 (기본값: true)")
-	privateSyncCmd.Flags().StringVar(&privateSyncSource, "source", "", "manual", "동기화 소스 식별자(예: github-enterprise, 기본값: manual)")
+	privateSyncCmd.Flags().StringVar(&privateSyncSource, "source", "", "manual", "동기화 소스 식별자(예: github-enterprise)")
 	privateCmd.AddCommand(privateSyncCmd)
 }

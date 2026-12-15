@@ -90,9 +90,12 @@ func (c *Command) ExecuteArgs(args []string) error {
 }
 func (c *Command) ExecuteContext(parent context.Context, args []string) error {
 	c.ensure()
-	c.syncWriters()
-	c.inner.ResetFlags()
-	return classify(c.inner.ExecuteContext(parent, args))
+	var err error
+	c.withWriters(func() {
+		c.inner.ResetFlags()
+		err = classify(c.inner.ExecuteContext(parent, args))
+	})
+	return err
 }
 
 // fullUse returns the command's path from the root, used by help output.
@@ -143,18 +146,22 @@ func (c *Command) SetErr(w io.Writer) { c.errOut = w }
 func (c *Command) SetIn(r io.Reader)  { c.in = r }
 func (c *Command) Help() {
 	c.ensure()
-	c.syncWriters()
-	c.inner.Help()
+	c.withWriters(func() { c.inner.Help() })
 }
 
-// syncWriters pushes the adapter's writers into the shared wcli command right
-// before it runs. SetOut/SetErr deliberately do not do this eagerly: callers
-// hold shallow copies of a Command with their own writers, and mutating the
-// shared inner value from a copy would reroute the original command's help
-// and error output.
-func (c *Command) syncWriters() {
-	c.inner.OutWriter = c.OutOrStdout()
-	c.inner.ErrWriter = c.ErrOrStderr()
+// withWriters binds the shared wcli command to the adapter's writers only for
+// the duration of fn and restores the previous values afterwards. SetOut and
+// SetErr deliberately do not do this eagerly, and the binding must not stick:
+// callers hold shallow copies of a Command with their own writers, so a writer
+// left behind on the shared inner value would reroute help and error output
+// for every later run that inherits from it.
+func (c *Command) withWriters(fn func()) {
+	previousOut, previousErr := c.inner.OutWriter, c.inner.ErrWriter
+	c.inner.OutWriter, c.inner.ErrWriter = c.OutOrStdout(), c.ErrOrStderr()
+	defer func() {
+		c.inner.OutWriter, c.inner.ErrWriter = previousOut, previousErr
+	}()
+	fn()
 }
 
 func MaximumNArgs(n int) func(*Command, []string) error {
@@ -226,6 +233,7 @@ var helpLabels = []struct{ from, to string }{
 	{"Version:", "버전:"},
 	{"print help", "도움말 출력"},
 	{"print version", "버전 출력"},
+	{"(default: ", "(기본값: "},
 }
 
 // localizeHelp renders wcli's help in Korean without duplicating its template.

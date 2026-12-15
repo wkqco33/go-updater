@@ -175,3 +175,29 @@ func TestCommandExecuteContextUsesInjectedContext(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestChildHelpDoesNotLeakWriterToLaterRuns(t *testing.T) {
+	root := &Command{Use: "gu"}
+	child := &Command{Use: "private", RunE: func(cmd *Command, args []string) error {
+		cmd.Help()
+		return nil
+	}}
+	grandchild := &Command{Use: "sync", Short: "sync private modules"}
+	child.AddCommand(grandchild)
+	root.AddCommand(child)
+
+	var first bytes.Buffer
+	root.SetOut(&first)
+	if err := root.ExecuteArgs([]string{"private"}); err != nil {
+		t.Fatalf("private help error = %v", err)
+	}
+
+	var second bytes.Buffer
+	root.SetOut(&second)
+	if err := root.ExecuteArgs([]string{"private", "sync", "--help"}); err != nil {
+		t.Fatalf("private sync --help error = %v", err)
+	}
+	if !strings.Contains(second.String(), "sync private modules") {
+		t.Fatalf("grandchild help = %q, want it on the current writer", second.String())
+	}
+}

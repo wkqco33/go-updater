@@ -73,7 +73,7 @@ var privateCleanCmd = &cli.Command{
 
 func init() {
 	privateCleanCmd.Flags().BoolVar(&privateCleanAll, "all", "", false, "캐시 전체 및 메타데이터를 삭제")
-	privateCleanCmd.Flags().IntVar(&privateCleanStaleDay, "stale-days", "", 0, "N일 이전 파일 삭제 (0: 비활성)")
-	privateCleanCmd.Flags().Int64Var(&privateCleanMaxSize, "max-size-mb", "", 0, "캐시 최대 크기(MB) 초과 시 오래된 파일부터 삭제 (0: 비활성)")
+	privateCleanCmd.Flags().IntVar(&privateCleanStaleDay, "stale-days", "", 0, "N일 이전 파일 삭제 (0이면 비활성)")
+	privateCleanCmd.Flags().Int64Var(&privateCleanMaxSize, "max-size-mb", "", 0, "캐시 최대 크기(MB) 초과 시 오래된 파일부터 삭제 (0이면 비활성)")
 	privateCmd.AddCommand(privateCleanCmd)
 }
