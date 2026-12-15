@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-15
+
 ### Added
 
 - `gu private`, `gu private config`처럼 하위 명령만 가진 명령은 인자 없이 실행하면
