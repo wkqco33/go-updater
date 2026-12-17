@@ -1,49 +1,61 @@
-# 프로젝트 개발 가이드
+# Project Development Guide
 
-## 목적
+## Purpose
 
-이 저장소는 Go 버전 관리자 CLI(`gu`) 프로젝트입니다. 파일 시스템, 네트워크, 외부 명령 실행처럼 부작용이 큰 기능이 있으므로 **테스트를 행동 명세로 먼저 작성하고 구현하는 TDD 방식**을 기본으로 합니다.
+This repository is the Go version manager CLI (`gu`). It has high-side-effect operations
+such as filesystem, network, and external command execution, so it defaults to **TDD:
+writing tests as behavior specifications first, then implementing**.
 
-## 글로벌 규칙과의 관계
+## Relation to Global Rules
 
-- 이 문서에 없는 사항은 글로벌 `AGENTS.md`와 상위 저장소(`ppm/AGENTS.md`) 규칙을 따릅니다. 충돌 시 이 문서가 우선합니다.
-- 이 저장소는 공개 저장소입니다. 사내 의존성, 내부 호스트명, 개인 경로를 코드·문서·테스트에 넣지 않습니다.
-- 시크릿은 플래그 값·로그·커밋에 남기지 않습니다. 비밀값이 필요한 기능은 파일/환경변수에서 읽고 `0600`으로 저장합니다.
-- 사용자에게 보이는 문구(도움말, 오류, 진행 메시지)는 한국어, 코드·식별자·주석·로그는 영어입니다.
-- 새 CLI 동작을 설계하거나 리뷰할 때는 `interface-standards` 스킬의 `references/cli.md`(clig.dev/POSIX/XDG) 체크리스트를 기준으로 삼고, 필요하면 `scripts/cli_check.py -- <bin>`을 실행합니다.
+- Anything not covered here follows global `AGENTS.md` and parent repository (`ppm/AGENTS.md`)
+  rules. On conflict, this document wins.
+- This repository is public. Do not put internal dependencies, internal hostnames, or personal
+  paths in code, docs, or tests.
+- Never leave secrets in flag values, logs, or commits. Features needing secrets read them
+  from files/environment variables and store them with `0600` permissions.
+- User-facing strings (help, errors, progress messages) are Korean; code, identifiers,
+  comments, and logs are English.
+- When designing or reviewing new CLI behavior, use the `interface-standards` skill's
+  `references/cli.md` checklist (clig.dev/POSIX/XDG), and run
+  `scripts/cli_check.py -- <bin>` if needed.
 
-## 작업 순서
+## Work Order
 
-1. 관련 모듈과 기존 테스트를 먼저 읽습니다.
-2. 요구사항과 실패/경계 사례를 Given-When-Then 형태로 정리합니다.
-3. 실패하는 테스트를 먼저 추가합니다.
-4. 테스트를 통과시키는 최소 구현을 합니다.
-5. 리팩터링 후 테스트를 다시 실행합니다.
-6. 변경 전후의 부작용과 rollback 가능성을 확인합니다.
+1. Read the relevant modules and existing tests first.
+2. Capture requirements and failure/edge cases as Given-When-Then.
+3. Add a failing test first.
+4. Write the minimal implementation that makes the test pass.
+5. Refactor, then rerun tests.
+6. Check side effects and rollback feasibility before and after the change.
 
-## 테스트 원칙
+## Testing Principles
 
-- 모든 새 동작에는 정상 경로와 실패 경로 테스트를 함께 추가합니다.
-- 파일 시스템은 `t.TempDir()`를 사용하고 실제 홈 디렉터리나 시스템 경로를 사용하지 않습니다.
-- 네트워크는 `httptest.Server` 또는 주입된 HTTP 클라이언트를 사용합니다.
-- `go`, `tar`, `sudo`, `pkgutil`, `winget` 같은 외부 명령은 테스트에서 실행하지 않습니다. command runner를 주입하거나 함수 seam을 사용해 호출, 인자, 재시도, 오류를 검증합니다.
-- 테스트는 전역 상태와 실행 순서에 의존하지 않아야 합니다. 전역 함수/플래그를 변경한 테스트는 반드시 `t.Cleanup`으로 복구합니다.
-- 테스트 간 공유 상태가 없으면 `t.Parallel()`을 고려합니다.
-- 오류는 단순히 non-nil인지뿐 아니라 중요한 최종 상태, rollback, 오류 종류/메시지도 검증합니다.
-- archive 처리, 심볼릭 링크, 삭제 로직은 path traversal, symlink escape, 권한 오류를 우선적으로 검증합니다.
-- 테스트를 약화시키기 위해 구현에 맞춰 기대값을 바꾸지 말고, 사용자에게 보이는 계약을 먼저 결정합니다.
-- 도움말 문구, 종료 코드, 오류 문구도 사용자 계약이므로 회귀 테스트로 고정합니다.
+- Every new behavior gets both success-path and failure-path tests.
+- Use `t.TempDir()` for filesystem tests; never use the real home directory or system paths.
+- Use `httptest.Server` or an injected HTTP client for network tests.
+- Do not run external commands (`go`, `tar`, `sudo`, `pkgutil`, `winget`) in tests. Inject a
+  command runner or use function seams to verify calls, arguments, retries, and errors.
+- Tests must not depend on global state or execution order. Tests that change global
+  functions/flags must restore them with `t.Cleanup`.
+- Consider `t.Parallel()` when tests share no state.
+- Verify errors beyond non-nil: check important final state, rollback, and error kind/message.
+- Archive handling, symlinks, and deletion logic must first verify path traversal, symlink
+  escape, and permission errors.
+- Do not change expectations to match the implementation to weaken tests; decide the
+  user-visible contract first.
+- Help text, exit codes, and error messages are user contracts; lock them with regression tests.
 
-## 실행 명령
+## Commands to Run
 
-변경 후 최소한 다음을 실행합니다.
+Run at least the following after changes:
 
 ```bash
-task verify        # gofmt 검사, go vet ./..., go test ./...
+task verify        # gofmt check, go vet ./..., go test ./...
 task test-race     # go test -race ./...
 ```
 
-`task`를 쓸 수 없으면 같은 명령을 직접 실행합니다.
+If `task` is unavailable, run the same commands directly.
 
 ```bash
 gofmt -w <changed-go-files>
@@ -52,80 +64,83 @@ go vet ./...
 go test -race ./...
 ```
 
-pi 환경에서는 `go_validation_bundle`을 우선 사용하고, `execute=false` 미리보기나 `--help`/dry-run 결과는 검증 근거로 쓰지 않습니다. 커버리지를 확인합니다.
+In the pi environment, prefer `go_validation_bundle`; `execute=false` previews or
+`--help`/dry-run output are not evidence of verification. Check coverage:
 
 ```bash
 go test ./... -coverprofile=coverage.out
 go tool cover -func=coverage.out
 ```
 
-현재 목표는 전체 statement coverage 60% 이상이며, 핵심 패키지는 가능한 한 더 높은 수준을 유지하는 것입니다. 커버리지 숫자만 올리기 위한 무의미한 테스트는 추가하지 않습니다.
+Current target is total statement coverage of 60% or more; keep core packages as high as
+possible. Do not add meaningless tests just to raise coverage numbers.
 
-## 설계 원칙
+## Design Principles
 
-- 외부 시스템 경계는 인터페이스 또는 함수 주입으로 격리합니다.
-- CLI는 `RunE`를 통해 오류를 반환하고 `os.Exit`를 직접 호출하지 않습니다.
-- 출력은 `cmd.OutOrStdout()`/`cmd.ErrOrStderr()` 또는 주입된 writer를 사용합니다.
-- 설치/삭제는 실패 시 기존 상태를 보존하거나 명확히 rollback합니다.
-- 시스템 경로 삭제는 allowlist와 안전성 검사를 우회하지 않습니다.
-- 새 기능을 추가할 때 package-level mutable state를 늘리지 않습니다.
-- 홈/루트 경로는 `os.UserHomeDir()`을 직접 부르지 말고 `internal/guenv`를 사용합니다.
-- 임시 디렉터리와 부분 산출물은 정상 종료·오류·인터럽트(SIGINT/SIGTERM) 모두에서 정리합니다.
+- Isolate external system boundaries via interfaces or function injection.
+- The CLI returns errors via `RunE` and never calls `os.Exit` directly.
+- Write output via `cmd.OutOrStdout()`/`cmd.ErrOrStderr()` or an injected writer.
+- Install/delete preserves existing state on failure or rolls back clearly.
+- System path deletion never bypasses the allowlist and safety checks.
+- Do not grow package-level mutable state when adding features.
+- Resolve home/root paths through `internal/guenv`, not `os.UserHomeDir()` directly.
+- Clean up temp directories and partial artifacts on normal exit, error, and interrupt
+  (SIGINT/SIGTERM).
 
-## CLI 계약
+## CLI Contract
 
-사용자에게 보이는 계약을 바꿀 때는 README와 CHANGELOG를 함께 갱신합니다.
+When changing user-visible contracts, update README and CHANGELOG together.
 
-- **종료 코드**: `main.go`는 `cmd.ExitCode(err)`만 사용합니다. `0` 성공, `1` 실행
-  오류, `2` 사용법 오류(`internal/cli.UsageError`), `130` 인터럽트(`context.Canceled`)입니다.
-  새 사용법 오류는 `cli.NewUsageError(err)`로 감싸야 합니다.
-- **스트림**: 결과는 stdout, 진행·상태·경고·오류·프롬프트·이슈 안내는 stderr입니다. 라이브러리
-  패키지는 `fmt.Print*`로 프로세스 스트림에 직접 쓰지 않고 writer를 주입받습니다
-  (`installer.Options` 참고).
-- **진행률/색상**: TTY가 아니거나 `--quiet`/`--no-color`/`NO_COLOR`/`TERM=dumb`이면 끕니다.
-  판별은 `internal/prompt`의 `IsTerminal`/`IsTerminalWriter`를 사용합니다.
-- **도움말**: `Long`에 예시와 문서/이슈 링크를 포함합니다. 사용 경로는 어댑터가 전체
-  경로(`gu install [version]`)로 렌더링합니다. 기본값이 0/false가 아닌 플래그는
-  `(기본값: ...)`을 표기하고, 문구는 한국어로 씁니다.
-- **하위 명령 컨테이너**: 하위 명령만 가진 명령(`gu env`, `gu private`)은 무인자일 때
-  도움말을 출력하고(종료 코드 0), 알 수 없는 하위 명령은 종료 코드 `2`로 실패합니다.
-- **오류 문구**: 무엇이/왜 실패했는지와 다음에 실행할 명령을 한국어로 안내합니다.
-  사용자 입력은 정규화하지 않고 그대로 보여줍니다. 스택 트레이스는 기본 출력에 넣지 않습니다.
-- **이슈 안내**: 실행 오류(종료 코드 1)에는 저장소 이슈 링크를 한 줄 안내하고
-  `--quiet`에서는 생략합니다.
-- **`--json`**: stdout에는 JSON만 출력하고 진행 메시지는 stderr로 보냅니다. 플래그를
-  추가하지 않은 명령의 JSON 형태는 바꾸지 않습니다.
-- **확인**: 파괴적 작업은 `confirm(cmd, question)`을 거칩니다. 비대화형에서 확인이
-  불가능하면 `--yes`를 안내하는 사용법 오류(종료 코드 2)로 실패하고, 사용자가 명시적으로
-  거부하면 안내 후 종료 코드 `0`으로 끝냅니다. `--dry-run`은 삭제/설치 없이 계획만
-  출력합니다.
-- **플래그**: 새 전역 플래그는 `cmd/globals.go`의 `GlobalOptions`에만 추가하고
-  `registerGlobalFlags`에 등록합니다. 기존 플래그·명령 제거는 최소 한 마이너 버전의
-  deprecation 경고를 거친 뒤 메이저에서 수행합니다.
+- **Exit codes**: `main.go` uses only `cmd.ExitCode(err)`. `0` success, `1` runtime error,
+  `2` usage error (`internal/cli.UsageError`), `130` interrupt (`context.Canceled`). Wrap new
+  usage errors with `cli.NewUsageError(err)`.
+- **Streams**: results on stdout; progress, status, warnings, errors, prompts, and issue
+  hints on stderr. Library packages inject a writer instead of writing to process streams with
+  `fmt.Print*` (see `installer.Options`).
+- **Progress/color**: disabled when not a TTY or when `--quiet`/`--no-color`/`NO_COLOR`/
+  `TERM=dumb`. Detect via `IsTerminal`/`IsTerminalWriter` in `internal/prompt`.
+- **Help**: include examples and docs/issue links in `Long`. The adapter renders usage paths
+  as full paths (`gu install [version]`). Flags whose default is not 0/false show
+  `(기본값: ...)`; text is Korean.
+- **Subcommand containers**: commands with only subcommands (`gu env`, `gu private`) print help
+  with exit code 0 when given no arguments; unknown subcommands fail with exit code `2`.
+- **Error messages**: explain in Korean what failed and why, and the next command to run. Show
+  user input verbatim without normalization. No stack traces in default output.
+- **Issue hint**: runtime errors (exit code 1) print a one-line repository issue link; omit it
+  under `--quiet`.
+- **`--json`**: output only JSON on stdout; progress messages go to stderr. Do not change the
+  JSON shape of commands that have no new flag added.
+- **Confirmation**: destructive operations go through `confirm(cmd, question)`. If
+  confirmation is impossible in a non-interactive session, fail with a usage error (exit code
+  2) that suggests `--yes`; if the user explicitly declines, print a notice and exit `0`.
+  `--dry-run` prints only the plan without deleting/installing.
+- **Flags**: add new global flags only to `GlobalOptions` in `cmd/globals.go` and register them
+  in `registerGlobalFlags`. Removing existing flags/commands requires at least one minor
+  release of deprecation warnings, then removal in a major release.
 
-## 코드 리뷰 체크리스트
+## Code Review Checklist
 
-- [ ] 테스트가 먼저 요구사항과 경계 조건을 설명하는가?
-- [ ] 정상, 실패, 취소/재시도, 부분 실패 시나리오가 있는가?
-- [ ] 테스트가 실제 네트워크/홈 디렉터리/권한/외부 명령에 의존하지 않는가?
-- [ ] 기존 설치나 캐시를 손상시키지 않는가?
-- [ ] 모든 변경 파일에 대해 gofmt, test, vet, race를 실행했는가?
-- [ ] 커버리지 감소와 테스트되지 않은 핵심 경로가 없는가?
-- [ ] 새 출력이 stdout/stderr 계약과 종료 코드 계약을 지키는가?
-- [ ] 파괴적 작업에 확인·`--yes`·`--dry-run` 경로 테스트가 있는가?
-- [ ] 도움말/오류 문구가 한국어이고 다음 명령을 안내하는가?
-- [ ] 문서(README/CHANGELOG/도움말)가 실제 동작과 일치하는가?
+- [ ] Do tests describe requirements and edge cases first?
+- [ ] Are normal, failure, cancel/retry, and partial failure scenarios covered?
+- [ ] Do tests avoid real network/home directory/permissions/external commands?
+- [ ] Does the change avoid corrupting existing installs or caches?
+- [ ] Did you run gofmt, test, vet, and race on all changed files?
+- [ ] Are there no coverage regressions or untested core paths?
+- [ ] Does new output follow the stdout/stderr and exit code contracts?
+- [ ] Do destructive operations have confirmation/`--yes`/`--dry-run` path tests?
+- [ ] Are help/error messages in Korean and do they suggest the next command?
+- [ ] Do docs (README/CHANGELOG/help) match actual behavior?
 
-## 커밋
+## Commit
 
-커밋 메시지는 영어 Conventional Commits 접두사와 한국어 요약을 사용합니다.
+Commit messages use an English Conventional Commits prefix with a Korean summary.
 
-- `feat: ...` 새 기능
-- `fix: ...` 버그 수정
-- `test: ...` 테스트 우선 시나리오 추가
-- `refactor: ...` 테스트 동작을 유지하는 구조 개선
-- `docs: ...` 문서 갱신
-- `ci: ...` CI/품질 게이트 변경
-- `chore: ...` 그 외 유지보수
+- `feat: ...` new feature
+- `fix: ...` bug fix
+- `test: ...` test-first scenario addition
+- `refactor: ...` structural improvement preserving test behavior
+- `docs: ...` documentation update
+- `ci: ...` CI/quality gate change
+- `chore: ...` other maintenance
 
-실제 테스트를 통과시키지 못한 변경은 완료로 보고하지 않습니다.
+Never report a change as complete without passing the actual tests.
